@@ -1,0 +1,19 @@
+[package]
+name = "islapy"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-2-Clause"
+publish = false
+
+[lib]
+name = "_islapy"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.28", features = ["extension-module", "abi3-py312"] }
+# Pinned together with the bundled IR (python/islapy/models/README.md).
+isla-lib = { git = "https://github.com/rems-project/isla", rev = "7f6882b3f468fe34df38ae3ffc0aede5baa0e7d6" }
+crossbeam = "0.8.1"
+
+[profile.release]
+opt-level = 3

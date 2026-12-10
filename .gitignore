@@ -1,0 +1,10 @@
+/target/
+/dist/
+/wheelhouse/
+*.log
+.venv/
+**/__pycache__/
+*.pyc
+*.so
+.ruff_cache/
+.pytest_cache/

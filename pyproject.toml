@@ -1,0 +1,54 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "kdrag-isla"
+version = "0.1.0"
+description = "islapy: thin PyO3 bindings to Isla, the symbolic executor for Sail ISA models"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "BSD-2-Clause"
+license-files = ["LICENSE", "LICENSE-isla", "python/islapy/models/LICENSE-sail-riscv"]
+# z3-solver supplies the libz3 Isla runs on (see build.rs).
+dependencies = ["z3-solver>=4.13"]
+classifiers = [
+  "Programming Language :: Rust",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Mathematics",
+  "Topic :: Software Development :: Disassemblers",
+]
+
+[project.urls]
+Repository = "https://github.com/philzook58/islapy"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "islapy._islapy"
+
+[tool.cibuildwheel]
+build = "cp312-*"  # one abi3 wheel per platform covers Python 3.12+
+skip = ["*musllinux*"]
+build-verbosity = 1
+test-requires = ["pytest"]
+test-sources = ["tests"]
+test-command = "pytest -q tests"
+
+[tool.cibuildwheel.linux]
+before-all = "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+environment = { PATH = "$HOME/.cargo/bin:$PATH" }
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+include = ["python/**/*.py", "tests/**/*.py"]
+
+[tool.ty.src]
+include = ["python", "tests"]
