@@ -45,5 +45,29 @@ class Arch:
         Without `tree` there is one trace per path; with `tree`, one tree.
         """
 
+    def execute_function(
+        self,
+        function: str,
+        args: Sequence[Value | str],
+        *,
+        reset: Mapping[str, str] = ...,
+        kill_at: Sequence[str] = ...,
+        stop_at: Sequence[str] = ...,
+        simplify: bool = False,
+        simplify_registers: bool = False,
+        threads: int = 1,
+        timeout: int | None = None,
+    ) -> tuple[list[tuple[Value, str]], list[str]]:
+        """`isla-execute-function <function> <args>`: each path's result and trace, and the errors.
+
+        An argument is a `Value` from an earlier call, or Isla value syntax
+        such as `"0x00158513"`. `reset` applies before the function runs, as
+        the CLI's `-R`. Results are `Value`s, so a decoded instruction can be
+        passed to `execute`.
+        """
+
+class Value:
+    """A Sail value returned by `Arch.execute_function`, to print or pass back as an argument."""
+
 def z3_version() -> str:
     """The z3 version Isla is running on (z3-solver's libz3)."""

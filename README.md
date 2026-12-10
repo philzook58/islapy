@@ -36,6 +36,19 @@ written. It parses a 120 KB load trace in about 10 ms:
 
 What the events mean (z3 terms, state updates) is left to the consumer.
 
+`execute_function` is `isla-execute-function`: it runs any Sail function and
+returns each path's result with its trace. A result is an `islapy.Value`,
+which can be passed back as an argument:
+
+```python
+misa = {"misa": "{ bits = 0x000000000034112f }"}
+paths, _ = rv64.execute_function("ext_decode_compressed", ["0x0505"], reset=misa)
+insn = paths[0][0]  # (|C_ADDI| ...)
+results, _ = rv64.execute_function("execute", [insn], reset={"PC": "0x1000"})
+# (|ExecuteAs| (|ITYPE| ...)): the RISC-V footprint function drops this result,
+# so footprint alone shows c.addi (and illegal opcodes) as no-ops.
+```
+
 Other models load from files:
 
 ```python

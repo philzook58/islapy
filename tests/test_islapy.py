@@ -241,3 +241,50 @@ def test_parse_atoms_and_errors():
         islapy.parse("a)")
     with pytest.raises(ValueError, match="unexpected"):
         islapy.parse('"open')
+
+
+MISA = {"misa": "{ bits = 0x000000000034112f }"}
+
+
+def test_execute_function_decodes_and_executes(rv64):
+    """isla-execute-function: decode returns a Value that execute takes back."""
+    paths, errors = rv64.execute_function("ext_decode", ["0x00358513"], reset=MISA)
+    assert errors == []
+    kinds = {str(v).split()[0] for v, _ in paths} - {"(_"}  # some paths are poison
+    assert kinds == {"(|ITYPE|"}
+    insn = next(v for v, _ in paths if str(v).startswith("(|ITYPE|"))
+    assert isinstance(insn, islapy.Value) and repr(insn).startswith("Value((|ITYPE|")
+    results, _ = rv64.execute_function(
+        "execute", [insn], reset={"PC": PC}, kill_at=KILLS, simplify=True
+    )
+    assert {str(v) for v, _ in results} == {"(|Retire_Success| (_ unit))"}
+    assert all("(write-reg |x10|" in trace for _, trace in results)
+
+
+def test_execute_function_shows_what_footprint_hides(rv64):
+    """execute returns ExecuteAs for c.addi; isla_footprint drops it, so c.addi looks like a no-op."""
+    [(insn, _)], _ = rv64.execute_function(
+        "ext_decode_compressed", ["0x0505"], reset=MISA
+    )
+    assert str(insn).startswith("(|C_ADDI|")
+    results, _ = rv64.execute_function("execute", [insn], reset={"PC": PC})
+    assert all(str(v).startswith("(|ExecuteAs| (|ITYPE|") for v, _ in results)
+    [trace], _ = rv64.footprint(C_ADDI, simplify=True)
+    assert "write-reg |x10|" not in trace
+
+
+def test_execute_function_bad_arguments(rv64):
+    with pytest.raises(ValueError, match="takes 1 arguments, not 2"):
+        rv64.execute_function("ext_decode", ["0x0", "0x0"])
+    with pytest.raises(ValueError, match="bad argument"):
+        rv64.execute_function("ext_decode", ["0x00"])  # 8 bits, not 32
+    with pytest.raises(ValueError, match="no function nope"):
+        rv64.execute_function("nope", [])
+
+
+def test_pmp_entries_are_configured(rv64):
+    """The bundled config zeroes the PMP entries, so memory traces carry no free bytes."""
+    traces, _ = rv64.footprint(LD, reset={"PC": PC}, kill_at=KILLS, simplify=True)
+    for trace in traces:
+        declared = [e for e in islapy.parse(trace)[0] if e[0] == "declare-const"]
+        assert len(declared) == 2  # the base register and the loaded value

@@ -22,7 +22,7 @@ PyO3 bindings to isla-lib (pinned by git rev in `Cargo.toml`). Import name
 
 ## Reading the bindings
 
-`src/lib.rs` is about 300 lines:
+`src/lib.rs` is about 400 lines:
 
 - `Arch` holds a leaked `&'static Initialized`. isla-lib's `Initialized<'ir>`
   borrows the IR text and definitions, and a pyclass cannot have a lifetime,
@@ -33,6 +33,10 @@ PyO3 bindings to isla-lib (pinned by git rev in `Cargo.toml`). Import name
 - `Arch.footprint` follows `isla_main` in `src/footprint.rs` on its `-x` path,
   with `-R` resets passed per task (`TaskState::with_reset_registers`). Errors
   are formatted as the CLI prints them, without colour.
+- `Arch.execute_function` follows `src/execute-function.rs`: arguments go
+  into the frame's variables, `executor::reset_registers` runs, and
+  `trace_value_collector` keeps each path's return value. `Value` wraps a
+  `Val` with the model, so results print and can be passed back.
 - Both release the GIL; Isla's executor threads (`threads=`) run meanwhile.
 
 ## z3
@@ -76,6 +80,13 @@ the runtime signatures. Update the stub with every signature change.
 - **HashMap order.** Isla prints struct fields (e.g. `pma_regions`) and
   per-task resets in HashMap order. That order differs between CLI runs too,
   so compare traces modulo it.
+- **The RISC-V footprint function ignores `execute`'s result.** `ExecuteAs`
+  (every compressed instruction) and `Illegal_Instruction` come back as
+  traces with no effects. Decode with `execute_function` to tell them apart.
+  Functions run directly skip `init_model`, so pass its `misa` in `reset`.
+- **PMP entries are zeroed in the bundled configs.** Without defaults the 64
+  `pmpcfg_n` entries are symbolic, and every memory trace declares 512 free
+  bytes.
 - isla-lib prints `No primop ...` to stderr while initializing RISC-V models.
   It is harmless, and the CLI prints it too.
 - Loads and stores take about 2 s each in rv64d: Isla explores PMA, MMIO,

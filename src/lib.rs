@@ -104,6 +104,57 @@ fn parse_reset(register: &str, value: &str, shared_state: &SharedState<'static, 
     Ok((loc, reset))
 }
 
+fn parse_resets(
+    reset: HashMap<String, String>,
+    shared_state: &SharedState<'static, B>,
+) -> PyResult<HashMap<Loc<Name>, Reset<B>>> {
+    let mut sorted: Vec<_> = reset.into_iter().collect();
+    sorted.sort();
+    sorted.iter().map(|(register, value)| parse_reset(register, value, shared_state)).collect()
+}
+
+fn function_named(function: &str, shared_state: &SharedState<'static, B>) -> PyResult<Name> {
+    shared_state
+        .symtab
+        .get(&zencode::encode(function))
+        .filter(|f| shared_state.functions.contains_key(f))
+        .ok_or_else(|| value_error(format!("no function {} in this architecture", function)))
+}
+
+/// `-k` and `--stop-at`.
+fn stop_conditions(
+    kill_at: Vec<String>,
+    stop_at: Vec<String>,
+    shared_state: &SharedState<'static, B>,
+) -> StopConditions {
+    StopConditions::parse(kill_at, shared_state, StopAction::Kill).union(&StopConditions::parse(
+        stop_at,
+        shared_state,
+        StopAction::Abstract,
+    ))
+}
+
+/// Each path of `Arch.execute_function`: the result and the trace.
+type Paths = Vec<(Value, String)>;
+
+/// A Sail value returned by `Arch.execute_function`, to print or pass back as an argument.
+#[pyclass(frozen, module = "islapy")]
+struct Value {
+    iarch: &'static Initialized<'static, B>,
+    val: Val<B>,
+}
+
+#[pymethods]
+impl Value {
+    fn __str__(&self) -> String {
+        self.val.to_string(&self.iarch.shared_state)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Value({})", self.__str__())
+    }
+}
+
 #[pymethods]
 impl Arch {
     /// Parse Sail IR text and an Isla TOML configuration, then initialize the model.
@@ -172,19 +223,9 @@ impl Arch {
         let iarch = self.iarch;
         let shared_state = &iarch.shared_state;
         let opcode = opcode_bytes(opcode, little_endian)?;
-        let mut resets = HashMap::new();
-        let mut sorted: Vec<_> = reset.into_iter().collect();
-        sorted.sort();
-        for (register, value) in sorted {
-            let (loc, reset) = parse_reset(&register, &value, shared_state)?;
-            resets.insert(loc, reset);
-        }
-        let function_id = shared_state
-            .symtab
-            .get(&zencode::encode(function))
-            .ok_or_else(|| value_error(format!("no function {} in this architecture", function)))?;
-        let stop_conditions = StopConditions::parse(kill_at, shared_state, StopAction::Kill)
-            .union(&StopConditions::parse(stop_at, shared_state, StopAction::Abstract));
+        let resets = parse_resets(reset, shared_state)?;
+        let function_id = function_named(function, shared_state)?;
+        let stop_conditions = stop_conditions(kill_at, stop_at, shared_state);
 
         py.detach(move || {
             let mut memory = Memory::new();
@@ -295,6 +336,113 @@ impl Arch {
             Ok((traces, errors))
         })
     }
+
+    /// `isla-execute-function <function> <args>`: each path's result and trace, and the errors.
+    ///
+    /// An argument is a `Value` from an earlier call, or Isla value syntax
+    /// such as `"0x00158513"`. `reset` applies before the function runs, as
+    /// the CLI's `-R`. Results are `Value`s, so a decoded instruction can be
+    /// passed to `execute`.
+    #[pyo3(signature = (
+        function, args, *, reset=HashMap::new(), kill_at=Vec::new(), stop_at=Vec::new(),
+        simplify=false, simplify_registers=false, threads=1, timeout=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn execute_function(
+        &self,
+        py: Python<'_>,
+        function: &str,
+        args: Vec<Bound<'_, PyAny>>,
+        reset: HashMap<String, String>,
+        kill_at: Vec<String>,
+        stop_at: Vec<String>,
+        simplify: bool,
+        simplify_registers: bool,
+        threads: usize,
+        timeout: Option<u64>,
+    ) -> PyResult<(Paths, Vec<String>)> {
+        let iarch = self.iarch;
+        let shared_state = &iarch.shared_state;
+        let resets = parse_resets(reset, shared_state)?;
+        let function_id = function_named(function, shared_state)?;
+        let stop_conditions = stop_conditions(kill_at, stop_at, shared_state);
+        let (params, ret_ty, instrs) = shared_state.functions.get(&function_id).unwrap();
+        if args.len() != params.len() {
+            return Err(value_error(format!("{} takes {} arguments, not {}", function, params.len(), args.len())));
+        }
+        let mut vals = Vec::new();
+        for ((id, ty), arg) in params.iter().zip(&args) {
+            let val = if let Ok(v) = arg.cast::<Value>() {
+                v.get().val.clone()
+            } else {
+                let text: String = arg.extract()?;
+                value_parser::ValParser::new()
+                    .parse(&shared_state.symtab, &shared_state.type_info, new_ir_lexer(&text))
+                    .map_err(|e| value_error(format!("could not parse argument {}: {}", text, e)))?
+            };
+            val.plausible(ty, shared_state).map_err(|e| {
+                value_error(format!(
+                    "bad argument {} for {}: {}",
+                    shared_state.symtab.to_str_demangled(*id),
+                    function,
+                    e
+                ))
+            })?;
+            vals.push((*id, val));
+        }
+
+        let (paths, errors) = py.detach(move || -> PyResult<_> {
+            let mut frame = LocalFrame::new(function_id, params, ret_ty, None, instrs);
+            for (id, val) in vals {
+                frame.vars_mut().insert(id, UVal::Init(val));
+            }
+            frame.add_lets(&iarch.lets).add_regs(&iarch.regs);
+            let task_state = TaskState::new().with_reset_registers(resets);
+            let solver_ctx = smt::Context::new(smt::Config::new());
+            let mut solver = Solver::<B>::new(&solver_ctx);
+            executor::reset_registers(0, &mut frame, &task_state, shared_state, &mut solver, SourceLoc::unknown())
+                .map_err(|e| value_error(format!("reset failed: {}", e)))?;
+            let mut task = frame.task_with_checkpoint(TaskId::fresh(), &task_state, smt::checkpoint(&mut solver));
+            task.set_stop_conditions(&stop_conditions);
+            let queue = Arc::new(SegQueue::new());
+            executor::start_multi(
+                threads,
+                timeout,
+                vec![task],
+                shared_state,
+                queue.clone(),
+                &executor::trace_value_collector,
+            );
+
+            let write_opts = WriteOpts { define_enum: !simplify, ..WriteOpts::default() };
+            let (mut paths, mut errors) = (Vec::new(), Vec::new());
+            while let Some(result) = queue.pop() {
+                match result {
+                    Ok((_, val, mut events)) => {
+                        if simplify {
+                            if simplify_registers {
+                                simplify::remove_extra_register_fields(&mut events);
+                                simplify::remove_repeated_register_reads(&mut events);
+                                simplify::remove_unused_register_assumptions(&mut events);
+                            }
+                            simplify::remove_unused(&mut events);
+                            simplify::propagate_forwards_used_once(&mut events);
+                            simplify::commute_extract(&mut events);
+                            simplify::eval(&mut events);
+                        }
+                        let events: Vec<Event<B>> = events.drain(..).rev().collect();
+                        let mut buf = Vec::new();
+                        simplify::write_events_with_opts(&mut buf, &events, shared_state, &write_opts)?;
+                        paths.push((val, String::from_utf8(buf).expect("Isla writes UTF-8")));
+                    }
+                    Err(err) => errors.push(format!("error: {}", err)),
+                }
+            }
+            Ok((paths, errors))
+        })?;
+        let paths = paths.into_iter().map(|(val, trace)| (Value { iarch, val }, trace)).collect();
+        Ok((paths, errors))
+    }
 }
 
 /// The z3 version Isla is running on (z3-solver's libz3).
@@ -306,6 +454,7 @@ fn z3_version() -> String {
 #[pymodule]
 fn _islapy(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Arch>()?;
+    m.add_class::<Value>()?;
     m.add_function(wrap_pyfunction!(z3_version, m)?)?;
     m.add("ISLA_VERSION", isla_lib::ISLA_VERSION)?;
     Ok(())

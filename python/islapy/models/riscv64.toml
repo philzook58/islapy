@@ -23,6 +23,10 @@ top = "0x80410000"
 stride = "0x10"
 
 [registers.defaults]
+# PMP off: plat_enable_pmp and sys_pmp_count already say so, but without
+# defaults the 64 entries are symbolic and every memory trace carries them.
+pmpcfg_n = "[{ bits = 0x00 } ; 64]"
+pmpaddr_n = "[0x0000000000000000 ; 64]"
 satp = "0x0000000000000000"
 misa = "{ bits = 0x0000000000000000 }"
 mstatus = "{ bits = 0x0000000000000000 }"
