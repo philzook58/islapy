@@ -194,3 +194,50 @@ def test_docstring_example():
     import doctest
 
     assert doctest.testmod(islapy).failed == 0
+    assert doctest.testmod(islapy.sexp).failed == 0
+
+
+def _tokens(form):
+    if isinstance(form, str):
+        yield form
+    else:
+        yield "("
+        for x in form:
+            yield from _tokens(x)
+        yield ")"
+
+
+@pytest.mark.parametrize(
+    "opcode, kwargs",
+    [
+        (ADDI, {"simplify": True}),
+        (ADDI, {}),  # unsimplified: define-enum, structs, strings
+        (BEQ, {"simplify": True, "tree": True, "executable": True}),
+        (LD, {"reset": {"PC": PC}, "kill_at": KILLS, "tree": True, "simplify": True}),
+    ],
+)
+def test_parse_traces(rv64, opcode, kwargs):
+    import re
+
+    traces, _ = rv64.footprint(opcode, **kwargs)
+    for text in traces:
+        forms = islapy.parse(text)
+        assert len(forms) == 1 and forms[0][0] == "trace"
+        code = re.sub(r";[^\n)]*", "", text)  # location comments
+        raw = re.findall(r'"[^"]*"|\|[^|]*\||[()]|[^\s()";|]+', code)
+        assert list(_tokens(forms[0])) == raw
+
+
+def test_parse_atoms_and_errors():
+    assert islapy.parse('|a b| "x;y" #b01 ; comment\n()') == (
+        "|a b|",
+        '"x;y"',
+        "#b01",
+        (),
+    )
+    with pytest.raises(ValueError, match="unbalanced"):
+        islapy.parse("(a")
+    with pytest.raises(ValueError, match="unbalanced"):
+        islapy.parse("a)")
+    with pytest.raises(ValueError, match="unexpected"):
+        islapy.parse('"open')

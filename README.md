@@ -26,6 +26,16 @@ the same trace text, and the error messages the CLI prints to stderr. The
 trace syntax is Isla's (see `isla-lib/src/simplify.rs`, or the
 [isla-lang](https://github.com/rems-project/isla-lang) grammar).
 
+`islapy.parse` reads that text into nested tuples, with atoms kept as
+written. It parses a 120 KB load trace in about 10 ms:
+
+```python
+[(head, *events)] = islapy.parse(traces[0])  # head == "trace"
+[e for e in events if e[0] == "write-reg"]  # [("write-reg", "|x10|", "nil", "v376")]
+```
+
+What the events mean (z3 terms, state updates) is left to the consumer.
+
 Other models load from files:
 
 ```python

@@ -42,8 +42,9 @@ def _share_libz3() -> None:
 _share_libz3()
 
 from ._islapy import ISLA_VERSION, Arch, z3_version
+from .sexp import SExp, parse
 
-__all__ = ["ISLA_VERSION", "Arch", "riscv32", "riscv64", "z3_version"]
+__all__ = ["ISLA_VERSION", "Arch", "SExp", "parse", "riscv32", "riscv64", "z3_version"]
 
 
 def _bundled(ir: str, config: str) -> Arch:

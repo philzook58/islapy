@@ -10,8 +10,11 @@ PyO3 bindings to isla-lib (pinned by git rev in `Cargo.toml`). Import name
   by porting the lines from Isla's `src/footprint.rs` / `src/opts.rs`, not by
   inventing an option.
 - Traces are returned as Isla's text. `Event`, `smtlib::Exp` and `Val` do not
-  derive serde, so structured objects would mean hand-written mirror types;
-  parse the text in Python (knuckledragger) instead.
+  derive serde, so structured objects would mean hand-written mirror types.
+  `islapy.parse` (`sexp.py`) reads the syntax into nested tuples. Their
+  meaning (z3 terms, state) belongs to the consumer (knuckledragger), not here.
+- Isla's location comments (`; file 1:2 - 3:4`) can sit before closing
+  parens on the same line, so a comment ends at `)` as well as at a newline.
 - Derive rather than write by hand: register names and types come from the
   model (`Arch.registers`).
 - No z3 code here. Isla uses z3 internally, and consumers build their own z3py
